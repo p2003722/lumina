@@ -1,0 +1,233 @@
+//
+//  DisplayViewModel.swift
+//  DisplayToolbox
+//
+//  核心职责：作为 SwiftUI 界面与底层硬件控制器之间的桥梁层。
+//  实现 ObservableObject 协议，将 BrightnessController 和 InputSourceController
+//  的状态通过 @Published 属性暴露给 SwiftUI 视图层，实现数据驱动的 UI 更新。
+//
+
+import SwiftUI
+import Combine
+
+/// 单个显示器的状态模型
+struct DisplayInfo: Identifiable {
+
+    let id: Int
+
+    /// 显示器名称（例如："显示器 1 [主屏幕]"）
+    var name: String
+
+    /// 分辨率描述
+    var resolution: String
+
+    /// 当前亮度 (0-100)
+    var brightness: Int
+
+    /// 当前音量 (0-100)
+    var volume: Int
+
+    /// 当前输入源名称
+    var currentInputName: String
+
+    /// 是否为主屏幕
+    var isMain: Bool
+}
+
+class DisplayViewModel: ObservableObject {
+
+    // MARK: - 发布属性（驱动 SwiftUI 视图更新）
+
+    /// 所有已连接的显示器信息
+    @Published var displays: [DisplayInfo] = []
+
+    /// 当前选中操作的显示器索引（1-based）
+    @Published var activeDisplayId: Int = 1
+
+    /// 事件拦截器运行状态
+    @Published var isInterceptorActive: Bool = false
+
+    /// 最近一次操作的日志消息
+    @Published var lastActionLog: String = "等待操作..."
+
+    // MARK: - 底层控制器引用
+
+    /// 亮度控制器（由 AppDelegate 注入）
+    var brightnessController: BrightnessController?
+
+    /// 音量控制器（由 AppDelegate 注入）
+    var volumeController: VolumeController?
+
+    /// 输入源切换控制器（由 AppDelegate 注入）
+    var inputSourceController: InputSourceController?
+
+    /// 上海时区日志器
+    private let log = ShanghaiLogger.shared
+
+    /// 定时刷新 Timer，每 2 秒同步一次显示器信息
+    private var refreshTimer: Timer?
+
+    /// 输入源名称映射表
+    private let inputSourceNames: [Int: String] = [
+        15: "DisplayPort",
+        17: "HDMI-1",
+        27: "USB-C",
+    ]
+
+    /// 输入源列表（与 InputSourceController 保持一致）
+    let inputSources: [(vcpCode: Int, name: String)] = [
+        (27, "USB-C"),
+        (17, "HDMI"),
+    ]
+
+    // MARK: - 初始化
+
+    init() {
+        refreshDisplays()
+    }
+
+    // MARK: - 公开方法
+
+    /// 刷新所有显示器信息
+    func refreshDisplays() {
+        let screens = NSScreen.screens
+        var updatedDisplays: [DisplayInfo] = []
+
+        for (index, screen) in screens.enumerated() {
+            let displayId = index + 1
+            let frame = screen.frame
+            let isMain = (screen == NSScreen.main)
+            let nameSuffix = isMain ? " [主屏幕]" : ""
+            let brightness = brightnessController?.currentBrightness(for: displayId) ?? 50
+            let volume = volumeController?.currentVolume(for: displayId) ?? 50
+
+            let info = DisplayInfo(
+                id: displayId,
+                name: "显示器 \(displayId)\(nameSuffix)",
+                resolution: "\(Int(frame.width)) × \(Int(frame.height))",
+                brightness: brightness,
+                volume: volume,
+                currentInputName: "USB-C",
+                isMain: isMain
+            )
+            updatedDisplays.append(info)
+        }
+
+        DispatchQueue.main.async {
+            self.displays = updatedDisplays
+            // 自动选择鼠标所在的显示器
+            self.activeDisplayId = ScreenLocator.currentDisplayIndex()
+        }
+    }
+
+    /// 设置指定显示器的亮度（由 SwiftUI Slider 驱动）
+    func setBrightness(_ value: Int, for displayId: Int) {
+        guard let controller = brightnessController else { return }
+
+        let currentVal = controller.currentBrightness(for: displayId)
+        let diff = value - currentVal
+
+        if diff > 0 {
+            // 需要增加亮度
+            for _ in 0..<(diff / 5) {
+                controller.increaseBrightness(displayId: displayId)
+            }
+        } else if diff < 0 {
+            // 需要降低亮度
+            for _ in 0..<((-diff) / 5) {
+                controller.decreaseBrightness(displayId: displayId)
+            }
+        }
+
+        // 更新 UI
+        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+            displays[idx].brightness = value
+        }
+        lastActionLog = "亮度已调节至 \(value)%"
+        log.info("UI Brightness adj: Display \(displayId) → \(value)%")
+    }
+
+    /// 增加亮度（按钮触发）
+    func increaseBrightness(for displayId: Int) {
+        brightnessController?.increaseBrightness(displayId: displayId)
+        let newVal = brightnessController?.currentBrightness(for: displayId) ?? 50
+        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+            displays[idx].brightness = newVal
+        }
+        lastActionLog = "亮度 +5 → \(newVal)%"
+    }
+
+    /// 降低亮度（按钮触发）
+    func decreaseBrightness(for displayId: Int) {
+        brightnessController?.decreaseBrightness(displayId: displayId)
+        let newVal = brightnessController?.currentBrightness(for: displayId) ?? 50
+        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+            displays[idx].brightness = newVal
+        }
+        lastActionLog = "亮度 -5 → \(newVal)%"
+    }
+
+    /// 设置指定显示器的音量（由 SwiftUI Slider 驱动）
+    func setVolume(_ value: Int, for displayId: Int) {
+        guard let controller = volumeController else { return }
+
+        let currentVal = controller.currentVolume(for: displayId)
+        let diff = value - currentVal
+
+        if diff > 0 {
+            for _ in 0..<(diff / 5) {
+                controller.increaseVolume(displayId: displayId)
+            }
+        } else if diff < 0 {
+            for _ in 0..<((-diff) / 5) {
+                controller.decreaseVolume(displayId: displayId)
+            }
+        }
+
+        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+            displays[idx].volume = value
+        }
+        lastActionLog = "音量已调节至 \(value)%"
+        log.info("UI Volume adj: Display \(displayId) → \(value)%")
+    }
+
+    /// 增加音量（按钮触发）
+    func increaseVolume(for displayId: Int) {
+        volumeController?.increaseVolume(displayId: displayId)
+        let newVal = volumeController?.currentVolume(for: displayId) ?? 50
+        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+            displays[idx].volume = newVal
+        }
+        lastActionLog = "音量 +5 → \(newVal)%"
+    }
+
+    /// 降低音量（按钮触发）
+    func decreaseVolume(for displayId: Int) {
+        volumeController?.decreaseVolume(displayId: displayId)
+        let newVal = volumeController?.currentVolume(for: displayId) ?? 50
+        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+            displays[idx].volume = newVal
+        }
+        lastActionLog = "音量 -5 → \(newVal)%"
+    }
+
+    /// 切换输入源
+    func switchInput(for displayId: Int) {
+        inputSourceController?.switchInput(displayId: displayId)
+        lastActionLog = "输入源已切换"
+    }
+
+    /// 启动定时刷新
+    func startPeriodicRefresh() {
+        refreshTimer?.invalidate()
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.refreshDisplays()
+        }
+    }
+
+    /// 停止定时刷新
+    func stopPeriodicRefresh() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+}
