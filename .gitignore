@@ -49,3 +49,18 @@ clean_logs*
 clean_verbose*
 
 .DS_Store
+
+# .NET / WinUI 3 / Visual Studio
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+[Pp]ublish/
+[Tt]est[Rr]esults/
+*.nupkg
+project.lock.json
+project.assets.json
+*.binlog

@@ -1,0 +1,61 @@
+<Application
+    x:Class="Lumina.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedTheme="Dark">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Lumina 暖金色设计令牌 -->
+            <Color x:Key="LuminaAccentStartColor">#F6C136</Color>
+            <Color x:Key="LuminaAccentEndColor">#E06D14</Color>
+            <SolidColorBrush x:Key="LuminaAccentBrush" Color="#F5B82E" />
+            <SolidColorBrush x:Key="LuminaAccentEndBrush" Color="#E06D14" />
+            <SolidColorBrush x:Key="LuminaCardBackgroundBrush" Color="#11FFFFFF" />
+            <SolidColorBrush x:Key="LuminaCardHoverBrush" Color="#18FFFFFF" />
+            <SolidColorBrush x:Key="LuminaPillBackgroundBrush" Color="#14FFFFFF" />
+            <SolidColorBrush x:Key="LuminaTextSecondaryBrush" Color="#9EFFFFFF" />
+            <SolidColorBrush x:Key="LuminaTextTertiaryBrush" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="LuminaDividerBrush" Color="#12FFFFFF" />
+
+            <LinearGradientBrush x:Key="LuminaAccentGradient" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#F7C63C" Offset="0.0" />
+                <GradientStop Color="#DF6D14" Offset="1.0" />
+            </LinearGradientBrush>
+
+            <LinearGradientBrush x:Key="LuminaCardBorderGradient" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#22FFFFFF" Offset="0.0" />
+                <GradientStop Color="#0BFFFFFF" Offset="1.0" />
+            </LinearGradientBrush>
+
+            <LinearGradientBrush x:Key="LuminaSliderFillGradient" StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#E06D14" Offset="0.0" />
+                <GradientStop Color="#F6C136" Offset="1.0" />
+            </LinearGradientBrush>
+
+            <!-- 覆盖系统默认蓝色 ToggleSwitch 为暖金色 -->
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#E59E1A" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#F5B82E" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#C88712" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#E59E1A" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#F5B82E" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#C88712" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#141418" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#141418" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#141418" />
+
+            <!-- 无边框高对比度幽灵图标按钮样式 -->
+            <Style x:Key="GhostIconButtonStyle" TargetType="Button">
+                <Setter Property="Width" Value="26" />
+                <Setter Property="Height" Value="26" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

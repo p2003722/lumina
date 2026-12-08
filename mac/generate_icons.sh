@@ -1,5 +1,6 @@
 #!/bin/bash
-DIR="/Users/p2003722/Codes/displaytool/displaytool/Assets.xcassets/AppIcon.appiconset"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIR="$SCRIPT_DIR/displaytool/Assets.xcassets/AppIcon.appiconset"
 SOURCE="$DIR/icon-1024.png"
 
 # Generate all sizes

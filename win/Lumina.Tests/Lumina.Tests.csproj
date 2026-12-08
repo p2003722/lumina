@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Platform>x64</Platform>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <!-- Compile pure domain/protocol modules directly without referencing WinExe XAML targets -->
+  <ItemGroup>
+    <Compile Include="..\Lumina\Core\*.cs" Link="Domain\Core\%(Filename)%(Extension)" />
+    <Compile Include="..\Lumina\Models\*.cs" Link="Domain\Models\%(Filename)%(Extension)" />
+    <Compile Include="..\Lumina\Services\CaryAudioController.cs" Link="Domain\Services\CaryAudioController.cs" />
+  </ItemGroup>
+</Project>

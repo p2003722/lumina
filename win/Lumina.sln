@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.8.34330.188
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Lumina", "Lumina\Lumina.csproj", "{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E101}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Lumina.Tests", "Lumina.Tests\Lumina.Tests.csproj", "{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E202}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E101}.Debug|x64.ActiveCfg = Debug|x64
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E101}.Debug|x64.Build.0 = Debug|x64
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E101}.Release|x64.ActiveCfg = Release|x64
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E101}.Release|x64.Build.0 = Release|x64
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E202}.Debug|x64.ActiveCfg = Debug|x64
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E202}.Debug|x64.Build.0 = Debug|x64
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E202}.Release|x64.ActiveCfg = Release|x64
+		{B4C56A1E-4A2B-4E2A-9B01-8F29A6D7E202}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal
