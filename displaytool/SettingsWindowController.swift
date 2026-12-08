@@ -556,11 +556,13 @@ enum HudPosition: String, CaseIterable, Identifiable {
 // MARK: - Bundle 版本号扩展
 
 extension Bundle {
-    /// 返回 `version+build` 格式的完整版本号（例如 "1.1.0+2"）
+    /// 返回 `version (build <hash>)` 格式的完整版本号（例如 "1.1.0 (build aef63c2)"）
     var fullVersionString: String {
         let version = infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        let build = infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(version)+\(build)"
+        let gitHash = infoDictionary?["GitCommitHash"] as? String
+        let bundleVersion = infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        let buildTag = (gitHash != nil && !gitHash!.isEmpty && gitHash != "dev") ? gitHash! : bundleVersion
+        return "\(version) (build \(buildTag))"
     }
 }
 

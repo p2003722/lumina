@@ -8,10 +8,13 @@ echo "=========================================="
 echo "🔆 开始构建 Lumina Release 正式版..."
 echo "=========================================="
 
+GIT_HASH=$(git rev-parse --short HEAD 2>/dev/null || echo "dev")
+
 xcodebuild -project displaytool.xcodeproj \
            -scheme displaytool \
            -configuration Release \
            -derivedDataPath build \
+           GIT_COMMIT_HASH="$GIT_HASH" \
            build -quiet
 
 BUILD_APP_PATH="$PROJECT_DIR/build/Build/Products/Release/Lumina.app"
