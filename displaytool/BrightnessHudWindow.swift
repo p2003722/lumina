@@ -49,7 +49,8 @@ class BrightnessHudWindow {
                     self.hudModel.displayName = self.displayName(for: screenIndex)
                 }
             } else {
-                self.hudModel.displayName = self.displayName(for: screenIndex)
+                let baseName = self.displayName(for: screenIndex)
+                self.hudModel.displayName = settings.syncAllDisplaysBrightness ? "\(baseName) · 同步" : baseName
             }
 
             // 样式变化时重建窗口
@@ -104,7 +105,12 @@ class BrightnessHudWindow {
         let screens = NSScreen.screens
         let idx = screenIndex - 1
         guard screens.indices.contains(idx) else { return "显示器 \(screenIndex)" }
-        return screens[idx].localizedName
+        let screen = screens[idx]
+        let screenNum = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
+        if CGDisplayIsBuiltin(screenNum) != 0 {
+            return "内建显示屏"
+        }
+        return screen.localizedName
     }
 
     /// 创建 NSPanel
@@ -317,21 +323,21 @@ struct CompactHudView: View {
             HStack {
                 Text(model.displayName)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.primary)
+                    .foregroundColor(.white)
                     .lineLimit(1)
 
                 Spacer()
 
                 Text("\(model.value)%")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.white)
                     .contentTransition(.numericText())
                     .animation(.spring(response: 0.25), value: model.value)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(.quaternary)
+                            .fill(Color.white.opacity(0.14))
                     )
             }
 
@@ -339,7 +345,7 @@ struct CompactHudView: View {
             HStack(spacing: 10) {
                 Image(systemName: model.type == .volume ? "speaker.fill" : "sun.min.fill")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.white.opacity(0.8))
 
                 HudProgressBar(value: Double(model.value) / 100.0)
                     .frame(height: 5)
@@ -347,7 +353,7 @@ struct CompactHudView: View {
 
                 Image(systemName: model.type == .volume ? "speaker.wave.3.fill" : "sun.max.fill")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.white.opacity(0.8))
             }
         }
         .padding(.horizontal, 20)

@@ -37,6 +37,8 @@ private enum DesignTokens {
 struct PopoverContentView: View {
 
     @ObservedObject var viewModel: DisplayViewModel
+    @ObservedObject private var settings = SettingsModel.shared
+    @ObservedObject private var audioManager = AudioOutputManager.shared
 
     /// 打开设置窗口的回调（由 AppDelegate 注入）
     var onOpenSettings: (() -> Void)? = nil
@@ -68,14 +70,7 @@ struct PopoverContentView: View {
             footerSection
         }
         .frame(width: DesignTokens.popoverWidth)
-        .background(
-            ZStack {
-                // 第一层：不透明深色底色，彻底阻断浅色壁纸穿透
-                Color(nsColor: NSColor(white: 0.08, alpha: 0.88))
-                // 第二层：毛玻璃效果叠加，增添质感
-                VisualEffectBackground(material: .popover, blendingMode: .behindWindow)
-            }
-        )
+        .background(Color.clear)
         // 强制 SwiftUI 色彩方案为深色，影响所有子视图的系统颜色
         .preferredColorScheme(.dark)
         .onAppear {
@@ -145,21 +140,49 @@ struct PopoverContentView: View {
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .focusable(false)
             .help("打开设置")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(
-            Rectangle()
-                .fill(Color.white.opacity(0.03))
-        )
     }
 
     // MARK: - 亮度控制区
 
     private var brightnessSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeader(icon: "sun.max.fill", title: "亮度")
+            HStack {
+                sectionHeader(icon: "sun.max.fill", title: "亮度")
+                Spacer()
+                Button(action: {
+                    withAnimation(.spring(response: 0.2)) {
+                        settings.syncAllDisplaysBrightness.toggle()
+                    }
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: settings.syncAllDisplaysBrightness ? "link" : "display")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(settings.syncAllDisplaysBrightness ? "双屏同步" : "单屏控制")
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundColor(
+                        settings.syncAllDisplaysBrightness
+                        ? DesignTokens.accentGradientStart
+                        : DesignTokens.textTertiary
+                    )
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        settings.syncAllDisplaysBrightness
+                        ? DesignTokens.accentGradientStart.opacity(0.15)
+                        : DesignTokens.cardBackground
+                    )
+                    .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help("点击切换是否同步调节所有显示器（亮度与信号源）")
+            }
 
             let displayId = viewModel.activeDisplayId
             let currentBrightness = viewModel.displays.first(where: { $0.id == displayId })?.brightness ?? 50
@@ -194,15 +217,18 @@ struct PopoverContentView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
 
                     // 渐变滑条
                     CustomBrightnessSlider(
                         value: Binding(
                             get: { Double(currentBrightness) },
                             set: { newVal in
-                                let rounded = Int((newVal / 5).rounded()) * 5
+                                let step = 5.0
+                                let rounded = Int((newVal / step).rounded()) * Int(step)
+                                let clamped = max(0, min(100, rounded))
                                 withAnimation(.spring(response: 0.15)) {
-                                    viewModel.setBrightness(rounded, for: displayId)
+                                    viewModel.setBrightness(clamped, for: displayId)
                                 }
                             }
                         ),
@@ -223,6 +249,7 @@ struct PopoverContentView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
                 }
             }
             .padding(DesignTokens.cardPadding)
@@ -241,10 +268,63 @@ struct PopoverContentView: View {
 
     private var volumeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeader(icon: "speaker.wave.2.fill", title: "音量")
+            HStack {
+                sectionHeader(icon: "speaker.wave.2.fill", title: "音量")
+                Spacer()
+                Menu {
+                    Section("系统音频输出设备") {
+                        ForEach(audioManager.outputDevices) { device in
+                            Button(action: {
+                                audioManager.setDefaultOutputDevice(deviceID: device.id)
+                            }) {
+                                HStack {
+                                    if audioManager.currentOutputDevice?.id == device.id {
+                                        Image(systemName: "checkmark")
+                                    }
+                                    Text("\(device.name) (\(device.transportDescription))")
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(action: {
+                        settings.autoDetectAudioOutput.toggle()
+                    }) {
+                        HStack {
+                            if settings.autoDetectAudioOutput {
+                                Image(systemName: "checkmark")
+                            }
+                            Text("自动跟随音频输出切换")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if let activeDev = audioManager.currentOutputDevice {
+                            Text("\(viewModel.audioTargetName) · \(activeDev.name)")
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        } else {
+                            Text(viewModel.audioTargetName)
+                        }
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(DesignTokens.textSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(DesignTokens.cardBackground)
+                    .cornerRadius(5)
+                    .frame(maxWidth: 195, alignment: .trailing)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .focusable(false)
+                .help("点击切换系统音频输出设备")
+            }
 
             let displayId = viewModel.activeDisplayId
-            let currentVolume = viewModel.displays.first(where: { $0.id == displayId })?.volume ?? 50
+            let currentVolume = viewModel.targetAudioVolume
 
             VStack(spacing: 12) {
                 // 音量数值显示
@@ -276,15 +356,18 @@ struct PopoverContentView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
 
                     // 渐变滑条
                     CustomBrightnessSlider(
                         value: Binding(
                             get: { Double(currentVolume) },
                             set: { newVal in
-                                let rounded = Int((newVal / 5).rounded()) * 5
+                                let step = 5.0
+                                let rounded = Int((newVal / step).rounded()) * Int(step)
+                                let clamped = max(0, min(100, rounded))
                                 withAnimation(.spring(response: 0.15)) {
-                                    viewModel.setVolume(rounded, for: displayId)
+                                    viewModel.setVolume(clamped, for: displayId)
                                 }
                             }
                         ),
@@ -305,6 +388,7 @@ struct PopoverContentView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
                 }
             }
             .padding(DesignTokens.cardPadding)
@@ -348,7 +432,7 @@ struct PopoverContentView: View {
 
             Spacer()
 
-            Text("v1.0.0")
+            Text("v\(Bundle.main.fullVersionString)")
                 .font(.system(size: 9, weight: .regular, design: .monospaced))
                 .foregroundColor(DesignTokens.textTertiary)
         }

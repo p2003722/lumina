@@ -10,41 +10,67 @@
 
 import Cocoa
 
+/// 屏幕元数据模型
+struct ScreenInfo {
+    let index: Int
+    let isBuiltin: Bool
+    let screenNumber: CGDirectDisplayID
+    let localizedName: String
+}
+
 /// 空间坐标感知工具类（无状态，所有方法为 static）
 enum ScreenLocator {
 
     /// 获取鼠标当前所在显示器的 m1ddc 索引（1-based）。
-    ///
-    /// 查找流程：
-    /// 1. 获取鼠标在全局坐标系中的绝对位置
-    /// 2. 遍历 NSScreen.screens，检查哪个屏幕的 frame 包含鼠标位置
-    /// 3. 返回匹配屏幕的索引 + 1（转换为 1-based）
-    /// 4. 如果没有匹配（理论上不可能），默认返回 1
-    ///
-    /// - Returns: 显示器索引（1-based，对应 m1ddc 的 display 参数）
     static func currentDisplayIndex() -> Int {
+        return currentScreenInfo().index
+    }
+
+    /// 获取当前鼠标所在的屏幕详细元数据
+    static func currentScreenInfo() -> ScreenInfo {
         let mouseLocation = NSEvent.mouseLocation
         let screens = NSScreen.screens
 
-        let log = ShanghaiLogger.shared
-        // log.debug("鼠标绝对坐标: (\(Int(mouseLocation.x)), \(Int(mouseLocation.y))) | 已连接显示器数量: \(screens.count)")
-
         for (index, screen) in screens.enumerated() {
             let frame = screen.frame
-
-            // NSPointInRect 检查：鼠标坐标是否落在该屏幕的矩形区域内
-            // macOS 坐标系是左下角为原点，frame 的 origin 是左下角坐标
             if NSPointInRect(mouseLocation, frame) {
-                let displayId = index + 1
-                // log.debug("鼠标位于显示器 \(displayId) (frame: \(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.width))×\(Int(frame.height)))")
-                return displayId
+                let screenNum = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
+                let isBuiltin = CGDisplayIsBuiltin(screenNum) != 0
+                return ScreenInfo(
+                    index: index + 1,
+                    isBuiltin: isBuiltin,
+                    screenNumber: screenNum,
+                    localizedName: screen.localizedName
+                )
             }
         }
 
-        // 理论上不应该到达这里（鼠标总是在某个屏幕上）
-        // 但为了安全，返回默认值 1（主屏幕）
-        log.warning("无法确定鼠标所在屏幕，默认返回显示器 1")
-        return 1
+        // 默认主屏
+        let main = NSScreen.main ?? (screens.first ?? NSScreen())
+        let screenNum = (main.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
+        return ScreenInfo(
+            index: 1,
+            isBuiltin: CGDisplayIsBuiltin(screenNum) != 0,
+            screenNumber: screenNum,
+            localizedName: main.localizedName
+        )
+    }
+
+    /// 判断指定 displayId（1-based）是否为 MacBook 自带内置屏幕
+    static func isBuiltinDisplay(displayIndex: Int) -> Bool {
+        let screens = NSScreen.screens
+        let idx = displayIndex - 1
+        guard screens.indices.contains(idx) else { return false }
+        let screenNum = (screens[idx].deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
+        return CGDisplayIsBuiltin(screenNum) != 0
+    }
+
+    /// 获取指定 displayId 的 CGDirectDisplayID
+    static func screenNumber(for displayIndex: Int) -> CGDirectDisplayID {
+        let screens = NSScreen.screens
+        let idx = displayIndex - 1
+        guard screens.indices.contains(idx) else { return 0 }
+        return (screens[idx].deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
     }
 
     /// 获取所有已连接显示器的信息（用于调试和状态栏菜单）
@@ -56,7 +82,9 @@ enum ScreenLocator {
             let frame = screen.frame
             let displayId = index + 1
             let isMain = (screen == NSScreen.main) ? " [主屏幕]" : ""
-            return "显示器 \(displayId)\(isMain): \(Int(frame.width))×\(Int(frame.height)) @ (\(Int(frame.origin.x)), \(Int(frame.origin.y)))"
+            let screenNum = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
+            let typeDesc = CGDisplayIsBuiltin(screenNum) != 0 ? " [内置显示屏]" : ""
+            return "显示器 \(displayId)\(isMain)\(typeDesc): \(Int(frame.width))×\(Int(frame.height)) @ (\(Int(frame.origin.x)), \(Int(frame.origin.y)))"
         }
     }
 }

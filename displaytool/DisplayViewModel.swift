@@ -58,8 +58,28 @@ class DisplayViewModel: ObservableObject {
     /// 音量控制器（由 AppDelegate 注入）
     var volumeController: VolumeController?
 
+    /// 系统硬件控制器（由 AppDelegate 注入）
+    var systemHardwareController: SystemHardwareController?
+
     /// 输入源切换控制器（由 AppDelegate 注入）
     var inputSourceController: InputSourceController?
+
+    /// 当前激活的音频设备音量（用于 UI 展示与拖拽）
+    @Published var targetAudioVolume: Int = 50
+
+    /// 当前音频目标的描述名称
+    var audioTargetName: String {
+        switch SettingsModel.shared.volumeControlTarget {
+        case 1:
+            return "系统硬件"
+        case 2:
+            return "双屏联动"
+        case 3:
+            return "Cary Audio"
+        default:
+            return "外接显示器"
+        }
+    }
 
     /// 上海时区日志器
     private let log = ShanghaiLogger.shared
@@ -113,108 +133,210 @@ class DisplayViewModel: ObservableObject {
             updatedDisplays.append(info)
         }
 
+        let target = SettingsModel.shared.volumeControlTarget
+        let currentActiveId = ScreenLocator.currentDisplayIndex()
+
         DispatchQueue.main.async {
             self.displays = updatedDisplays
-            // 自动选择鼠标所在的显示器
-            self.activeDisplayId = ScreenLocator.currentDisplayIndex()
+            self.activeDisplayId = currentActiveId
+
+            // 根据音频目标同步当前显示的音量值
+            if target == 3 {
+                self.targetAudioVolume = CaryAudioController.shared.currentVolumePercentage
+            } else if target == 1 {
+                self.systemHardwareController?.getVolume { vol in
+                    DispatchQueue.main.async {
+                        self.targetAudioVolume = vol
+                    }
+                }
+            } else {
+                self.targetAudioVolume = self.volumeController?.currentVolume(for: currentActiveId) ?? 50
+            }
         }
     }
 
     /// 设置指定显示器的亮度（由 SwiftUI Slider 驱动）
     func setBrightness(_ value: Int, for displayId: Int) {
-        guard let controller = brightnessController else { return }
-
-        let currentVal = controller.currentBrightness(for: displayId)
-        let diff = value - currentVal
-
-        if diff > 0 {
-            // 需要增加亮度
-            for _ in 0..<(diff / 5) {
-                controller.increaseBrightness(displayId: displayId)
+        let clamped = max(0, min(100, value))
+        if SettingsModel.shared.syncAllDisplaysBrightness {
+            let count = NSScreen.screens.count
+            for id in 1...max(1, count) {
+                brightnessController?.setBrightness(displayId: id, brightness: clamped)
             }
-        } else if diff < 0 {
-            // 需要降低亮度
-            for _ in 0..<((-diff) / 5) {
-                controller.decreaseBrightness(displayId: displayId)
+            for idx in displays.indices {
+                displays[idx].brightness = clamped
             }
+            lastActionLog = "双屏同步亮度 → \(clamped)%"
+            log.info("UI Brightness sync all: → \(clamped)%")
+        } else {
+            brightnessController?.setBrightness(displayId: displayId, brightness: clamped)
+            if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+                displays[idx].brightness = clamped
+            }
+            lastActionLog = "亮度已调节至 \(clamped)%"
+            log.info("UI Brightness adj: Display \(displayId) → \(clamped)%")
         }
-
-        // 更新 UI
-        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
-            displays[idx].brightness = value
-        }
-        lastActionLog = "亮度已调节至 \(value)%"
-        log.info("UI Brightness adj: Display \(displayId) → \(value)%")
     }
 
     /// 增加亮度（按钮触发）
     func increaseBrightness(for displayId: Int) {
         brightnessController?.increaseBrightness(displayId: displayId)
         let newVal = brightnessController?.currentBrightness(for: displayId) ?? 50
-        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
-            displays[idx].brightness = newVal
+        if SettingsModel.shared.syncAllDisplaysBrightness {
+            let count = NSScreen.screens.count
+            for id in 1...max(1, count) where id != displayId {
+                brightnessController?.setBrightness(displayId: id, brightness: newVal)
+            }
+            for idx in displays.indices {
+                displays[idx].brightness = newVal
+            }
+            lastActionLog = "双屏同步亮度 + → \(newVal)%"
+        } else {
+            if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+                displays[idx].brightness = newVal
+            }
+            lastActionLog = "亮度 +5 → \(newVal)%"
         }
-        lastActionLog = "亮度 +5 → \(newVal)%"
     }
 
     /// 降低亮度（按钮触发）
     func decreaseBrightness(for displayId: Int) {
         brightnessController?.decreaseBrightness(displayId: displayId)
         let newVal = brightnessController?.currentBrightness(for: displayId) ?? 50
-        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
-            displays[idx].brightness = newVal
+        if SettingsModel.shared.syncAllDisplaysBrightness {
+            let count = NSScreen.screens.count
+            for id in 1...max(1, count) where id != displayId {
+                brightnessController?.setBrightness(displayId: id, brightness: newVal)
+            }
+            for idx in displays.indices {
+                displays[idx].brightness = newVal
+            }
+            lastActionLog = "双屏同步亮度 - → \(newVal)%"
+        } else {
+            if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+                displays[idx].brightness = newVal
+            }
+            lastActionLog = "亮度 -5 → \(newVal)%"
         }
-        lastActionLog = "亮度 -5 → \(newVal)%"
     }
 
-    /// 设置指定显示器的音量（由 SwiftUI Slider 驱动）
+    /// 设置音量（由 SwiftUI Slider 驱动，自动路由当前配置目标）
     func setVolume(_ value: Int, for displayId: Int) {
-        guard let controller = volumeController else { return }
+        let target = SettingsModel.shared.volumeControlTarget
+        let clamped = max(0, min(100, value))
 
-        let currentVal = controller.currentVolume(for: displayId)
-        let diff = value - currentVal
-
-        if diff > 0 {
-            for _ in 0..<(diff / 5) {
-                controller.increaseVolume(displayId: displayId)
+        if target == 3 {
+            // 控制 Cary Audio 网络播放器
+            CaryAudioController.shared.setVolumeByPercentage(clamped) { [weak self] finalPct in
+                DispatchQueue.main.async {
+                    self?.targetAudioVolume = finalPct
+                }
             }
-        } else if diff < 0 {
-            for _ in 0..<((-diff) / 5) {
-                controller.decreaseVolume(displayId: displayId)
+            targetAudioVolume = clamped
+        } else if target == 1 {
+            // 控制 Mac 系统硬件
+            systemHardwareController?.setVolume(clamped)
+            targetAudioVolume = clamped
+            if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+                displays[idx].volume = clamped
+            }
+        } else {
+            // 控制外接显示器 DDC (0: 仅外接显示器, 2: 双屏联动)
+            volumeController?.setVolume(displayId: displayId, volume: clamped)
+            if target == 2 {
+                systemHardwareController?.setVolume(clamped)
+            }
+            targetAudioVolume = clamped
+            if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+                displays[idx].volume = clamped
             }
         }
 
-        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
-            displays[idx].volume = value
-        }
-        lastActionLog = "音量已调节至 \(value)%"
-        log.info("UI Volume adj: Display \(displayId) → \(value)%")
+        lastActionLog = "音量已调节至 \(clamped)%"
+        log.info("UI Volume adj: Display \(displayId) [Target:\(target)] → \(clamped)%")
     }
 
     /// 增加音量（按钮触发）
     func increaseVolume(for displayId: Int) {
-        volumeController?.increaseVolume(displayId: displayId)
-        let newVal = volumeController?.currentVolume(for: displayId) ?? 50
-        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
-            displays[idx].volume = newVal
+        let target = SettingsModel.shared.volumeControlTarget
+        let step = SettingsModel.shared.volumeStep
+        if target == 3 {
+            CaryAudioController.shared.increaseVolume(step: step) { [weak self] newPct in
+                DispatchQueue.main.async {
+                    let pct = newPct >= 0 ? newPct : CaryAudioController.shared.currentVolumePercentage
+                    self?.targetAudioVolume = pct
+                    self?.lastActionLog = "音量 +\(step) → \(pct)%"
+                }
+            }
+        } else if target == 1 {
+            systemHardwareController?.increaseVolume { [weak self] newVol in
+                DispatchQueue.main.async {
+                    self?.targetAudioVolume = newVol
+                    if let idx = self?.displays.firstIndex(where: { $0.id == displayId }) {
+                        self?.displays[idx].volume = newVol
+                    }
+                    self?.lastActionLog = "音量 +\(step) → \(newVol)%"
+                }
+            }
+        } else {
+            volumeController?.increaseVolume(displayId: displayId)
+            let newVal = volumeController?.currentVolume(for: displayId) ?? 50
+            if target == 2 {
+                systemHardwareController?.increaseVolume { _ in }
+            }
+            targetAudioVolume = newVal
+            if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+                displays[idx].volume = newVal
+            }
+            lastActionLog = "音量 +\(step) → \(newVal)%"
         }
-        lastActionLog = "音量 +5 → \(newVal)%"
     }
 
     /// 降低音量（按钮触发）
     func decreaseVolume(for displayId: Int) {
-        volumeController?.decreaseVolume(displayId: displayId)
-        let newVal = volumeController?.currentVolume(for: displayId) ?? 50
-        if let idx = displays.firstIndex(where: { $0.id == displayId }) {
-            displays[idx].volume = newVal
+        let target = SettingsModel.shared.volumeControlTarget
+        let step = SettingsModel.shared.volumeStep
+        if target == 3 {
+            CaryAudioController.shared.decreaseVolume(step: step) { [weak self] newPct in
+                DispatchQueue.main.async {
+                    let pct = newPct >= 0 ? newPct : CaryAudioController.shared.currentVolumePercentage
+                    self?.targetAudioVolume = pct
+                    self?.lastActionLog = "音量 -\(step) → \(pct)%"
+                }
+            }
+        } else if target == 1 {
+            systemHardwareController?.decreaseVolume { [weak self] newVol in
+                DispatchQueue.main.async {
+                    self?.targetAudioVolume = newVol
+                    if let idx = self?.displays.firstIndex(where: { $0.id == displayId }) {
+                        self?.displays[idx].volume = newVol
+                    }
+                    self?.lastActionLog = "音量 -\(step) → \(newVol)%"
+                }
+            }
+        } else {
+            volumeController?.decreaseVolume(displayId: displayId)
+            let newVal = volumeController?.currentVolume(for: displayId) ?? 50
+            if target == 2 {
+                systemHardwareController?.decreaseVolume { _ in }
+            }
+            targetAudioVolume = newVal
+            if let idx = displays.firstIndex(where: { $0.id == displayId }) {
+                displays[idx].volume = newVal
+            }
+            lastActionLog = "音量 -\(step) → \(newVal)%"
         }
-        lastActionLog = "音量 -5 → \(newVal)%"
     }
 
     /// 切换输入源
     func switchInput(for displayId: Int) {
-        inputSourceController?.switchInput(displayId: displayId)
-        lastActionLog = "输入源已切换"
+        if SettingsModel.shared.syncAllDisplaysBrightness {
+            inputSourceController?.switchInputAll(baseDisplayId: displayId)
+            lastActionLog = "双屏信号源已同步切换"
+        } else {
+            inputSourceController?.switchInput(displayId: displayId)
+            lastActionLog = "输入源已切换"
+        }
     }
 
     /// 启动定时刷新

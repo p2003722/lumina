@@ -68,6 +68,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 1. 将底层控制器注入 ViewModel
         viewModel.brightnessController = brightnessController
+        viewModel.volumeController = volumeController
+        viewModel.systemHardwareController = systemHardwareController
         viewModel.inputSourceController = inputSourceController
 
         // 2. 从硬件读取所有已连接显示器的初始状态（亮度、音量）
@@ -95,6 +97,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             CaryAudioController.shared.connect(ip: SettingsModel.shared.caryAudioIP)
         }
 
+        // 8.5 启动 CoreAudio 音频输出设备实时监测与自动切换
+        AudioOutputManager.shared.onTargetAutoSwitched = { [weak self] _, _ in
+            DispatchQueue.main.async {
+                self?.viewModel.refreshDisplays()
+            }
+        }
+        AudioOutputManager.shared.startMonitoring()
+
         // 9. 启动硬件状态定时轮询系统
         startHardwarePolling()
 
@@ -104,6 +114,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         log.info("Lumina 正在关闭，释放 CGEventTap 资源...")
         mediaKeyInterceptor.stop()
+        AudioOutputManager.shared.stopMonitoring()
         removeEventMonitor()
     }
 
@@ -286,12 +297,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 从状态栏按钮下方弹出
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
 
-        // 关键：弹出后强制将 Popover 底层窗口设置为深色外观
-        // NSPopover 内部会创建一个私有 NSWindow（_NSPopoverWindow），
-        // 这个窗口的外观决定了 Popover 箭头和背景材质的渲染风格。
-        // 仅在 content view 上设置 darkAqua 不够，必须在窗口级别设置。
+        // 关键：弹出后强制将 Popover 底层窗口设置为深色外观，确保尖角与主体材质完全一致
         if let popoverWindow = popover.contentViewController?.view.window {
             popoverWindow.appearance = NSAppearance(named: .darkAqua)
+            popoverWindow.isOpaque = false
+            popoverWindow.backgroundColor = .clear
         }
 
         // 安装全局事件监听器：点击 Popover 外部区域时自动关闭
@@ -335,73 +345,155 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func bindMediaKeyActions() {
         mediaKeyInterceptor.onBrightnessDown = { [weak self] in
             guard let self = self else { return }
-            let displayId = ScreenLocator.currentDisplayIndex()
+            let screenInfo = ScreenLocator.currentScreenInfo()
+            let displayId = screenInfo.index
             let target = SettingsModel.shared.brightnessControlTarget
-            self.log.info("F1 拦截 -> 降低亮度 | 目标控制设定: \(target)")
+            let syncAll = SettingsModel.shared.syncAllDisplaysBrightness
+            self.log.info("F1 拦截 -> 降低亮度 | 当前屏幕: \(screenInfo.localizedName) (isBuiltin: \(screenInfo.isBuiltin)) | 目标设定: \(target) | 双屏同步: \(syncAll)")
             
-            if target == 0 || target == 2 {
+            if syncAll {
+                self.brightnessController.decreaseBrightness(displayId: displayId)
+                let newBrightness = self.brightnessController.currentBrightness(for: displayId)
+                let screenCount = NSScreen.screens.count
+                for otherId in 1...max(1, screenCount) where otherId != displayId {
+                    self.brightnessController.setBrightness(displayId: otherId, brightness: newBrightness)
+                }
+                DispatchQueue.main.async {
+                    self.viewModel.refreshDisplays()
+                    self.brightnessHud.show(value: newBrightness, screenIndex: displayId, type: .brightness)
+                }
+                return
+            }
+
+            if screenInfo.isBuiltin {
                 self.brightnessController.decreaseBrightness(displayId: displayId)
                 let newBrightness = self.brightnessController.currentBrightness(for: displayId)
                 DispatchQueue.main.async {
                     self.viewModel.refreshDisplays()
                     self.brightnessHud.show(value: newBrightness, screenIndex: displayId, type: .brightness)
                 }
-            }
-            if target == 1 || target == 2 {
-                self.systemHardwareController.decreaseBrightness()
+            } else {
+                if target == 0 || target == 2 {
+                    self.brightnessController.decreaseBrightness(displayId: displayId)
+                    let newBrightness = self.brightnessController.currentBrightness(for: displayId)
+                    DispatchQueue.main.async {
+                        self.viewModel.refreshDisplays()
+                        self.brightnessHud.show(value: newBrightness, screenIndex: displayId, type: .brightness)
+                    }
+                }
+                if target == 1 || target == 2 {
+                    self.systemHardwareController.decreaseBrightness()
+                }
             }
         }
 
         mediaKeyInterceptor.onBrightnessUp = { [weak self] in
             guard let self = self else { return }
-            let displayId = ScreenLocator.currentDisplayIndex()
+            let screenInfo = ScreenLocator.currentScreenInfo()
+            let displayId = screenInfo.index
             let target = SettingsModel.shared.brightnessControlTarget
-            self.log.info("F2 拦截 -> 增加亮度 | 目标控制设定: \(target)")
+            let syncAll = SettingsModel.shared.syncAllDisplaysBrightness
+            self.log.info("F2 拦截 -> 增加亮度 | 当前屏幕: \(screenInfo.localizedName) (isBuiltin: \(screenInfo.isBuiltin)) | 目标设定: \(target) | 双屏同步: \(syncAll)")
             
-            if target == 0 || target == 2 {
+            if syncAll {
+                self.brightnessController.increaseBrightness(displayId: displayId)
+                let newBrightness = self.brightnessController.currentBrightness(for: displayId)
+                let screenCount = NSScreen.screens.count
+                for otherId in 1...max(1, screenCount) where otherId != displayId {
+                    self.brightnessController.setBrightness(displayId: otherId, brightness: newBrightness)
+                }
+                DispatchQueue.main.async {
+                    self.viewModel.refreshDisplays()
+                    self.brightnessHud.show(value: newBrightness, screenIndex: displayId, type: .brightness)
+                }
+                return
+            }
+
+            if screenInfo.isBuiltin {
                 self.brightnessController.increaseBrightness(displayId: displayId)
                 let newBrightness = self.brightnessController.currentBrightness(for: displayId)
                 DispatchQueue.main.async {
                     self.viewModel.refreshDisplays()
                     self.brightnessHud.show(value: newBrightness, screenIndex: displayId, type: .brightness)
                 }
-            }
-            if target == 1 || target == 2 {
-                self.systemHardwareController.increaseBrightness()
+            } else {
+                if target == 0 || target == 2 {
+                    self.brightnessController.increaseBrightness(displayId: displayId)
+                    let newBrightness = self.brightnessController.currentBrightness(for: displayId)
+                    DispatchQueue.main.async {
+                        self.viewModel.refreshDisplays()
+                        self.brightnessHud.show(value: newBrightness, screenIndex: displayId, type: .brightness)
+                    }
+                }
+                if target == 1 || target == 2 {
+                    self.systemHardwareController.increaseBrightness()
+                }
             }
         }
 
         mediaKeyInterceptor.onLaunchpad = { [weak self] in
             guard let self = self else { return }
             let displayId = ScreenLocator.currentDisplayIndex()
-            self.log.info("F4 拦截 -> 切换输入源 | 目标显示器索引: \(displayId)")
-            self.inputSourceController.switchInput(displayId: displayId)
+            let syncAll = SettingsModel.shared.syncAllDisplaysBrightness
+            self.log.info("F4 拦截 -> 切换输入源 | 目标显示器索引: \(displayId) | 双屏同步: \(syncAll)")
+            if syncAll {
+                self.inputSourceController.switchInputAll(baseDisplayId: displayId)
+            } else {
+                self.inputSourceController.switchInput(displayId: displayId)
+            }
         }
         
         mediaKeyInterceptor.onVolumeDown = { [weak self] in
             guard let self = self else { return }
-            let displayId = ScreenLocator.currentDisplayIndex()
+            let screenInfo = ScreenLocator.currentScreenInfo()
+            let displayId = screenInfo.index
             let target = SettingsModel.shared.volumeControlTarget
-            // self.log.info("拦截 -> 降低音量 | 目标控制设定: \(target)")
             
+            if screenInfo.isBuiltin {
+                if target == 3 {
+                    CaryAudioController.shared.decreaseVolume(step: SettingsModel.shared.volumeStep) { [weak self] newVol in
+                        DispatchQueue.main.async {
+                            let pct = newVol >= 0 ? newVol : CaryAudioController.shared.currentVolumePercentage
+                            self?.viewModel.targetAudioVolume = pct
+                            self?.brightnessHud.show(value: pct, screenIndex: displayId, type: .volume)
+                        }
+                    }
+                } else {
+                    self.systemHardwareController.decreaseVolume { [weak self] newVol in
+                        DispatchQueue.main.async {
+                            self?.viewModel.targetAudioVolume = newVol
+                            self?.viewModel.refreshDisplays()
+                            self?.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                        }
+                    }
+                }
+                return
+            }
+
             if target == 0 || target == 2 {
                 self.volumeController.decreaseVolume(displayId: displayId)
                 let newVol = self.volumeController.currentVolume(for: displayId)
                 DispatchQueue.main.async {
+                    self.viewModel.targetAudioVolume = newVol
+                    self.viewModel.refreshDisplays()
                     self.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
                 }
             }
             if target == 1 || target == 2 {
-                self.systemHardwareController.decreaseVolume { newVol in
+                self.systemHardwareController.decreaseVolume { [weak self] newVol in
                     DispatchQueue.main.async {
-                        self.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                        self?.viewModel.targetAudioVolume = newVol
+                        self?.viewModel.refreshDisplays()
+                        self?.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
                     }
                 }
             }
             if target == 3 {
-                CaryAudioController.shared.decreaseVolume(step: SettingsModel.shared.volumeStep) { newVol in
+                CaryAudioController.shared.decreaseVolume(step: SettingsModel.shared.volumeStep) { [weak self] newVol in
                     DispatchQueue.main.async {
-                        self.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                        let pct = newVol >= 0 ? newVol : CaryAudioController.shared.currentVolumePercentage
+                        self?.viewModel.targetAudioVolume = pct
+                        self?.brightnessHud.show(value: pct, screenIndex: displayId, type: .volume)
                     }
                 }
             }
@@ -409,28 +501,55 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         mediaKeyInterceptor.onVolumeUp = { [weak self] in
             guard let self = self else { return }
-            let displayId = ScreenLocator.currentDisplayIndex()
+            let screenInfo = ScreenLocator.currentScreenInfo()
+            let displayId = screenInfo.index
             let target = SettingsModel.shared.volumeControlTarget
-            // self.log.info("拦截 -> 增加音量 | 目标控制设定: \(target)")
             
+            if screenInfo.isBuiltin {
+                if target == 3 {
+                    CaryAudioController.shared.increaseVolume(step: SettingsModel.shared.volumeStep) { [weak self] newVol in
+                        DispatchQueue.main.async {
+                            let pct = newVol >= 0 ? newVol : CaryAudioController.shared.currentVolumePercentage
+                            self?.viewModel.targetAudioVolume = pct
+                            self?.brightnessHud.show(value: pct, screenIndex: displayId, type: .volume)
+                        }
+                    }
+                } else {
+                    self.systemHardwareController.increaseVolume { [weak self] newVol in
+                        DispatchQueue.main.async {
+                            self?.viewModel.targetAudioVolume = newVol
+                            self?.viewModel.refreshDisplays()
+                            self?.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                        }
+                    }
+                }
+                return
+            }
+
             if target == 0 || target == 2 {
                 self.volumeController.increaseVolume(displayId: displayId)
                 let newVol = self.volumeController.currentVolume(for: displayId)
                 DispatchQueue.main.async {
+                    self.viewModel.targetAudioVolume = newVol
+                    self.viewModel.refreshDisplays()
                     self.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
                 }
             }
             if target == 1 || target == 2 {
-                self.systemHardwareController.increaseVolume { newVol in
+                self.systemHardwareController.increaseVolume { [weak self] newVol in
                     DispatchQueue.main.async {
-                        self.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                        self?.viewModel.targetAudioVolume = newVol
+                        self?.viewModel.refreshDisplays()
+                        self?.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
                     }
                 }
             }
             if target == 3 {
-                CaryAudioController.shared.increaseVolume(step: SettingsModel.shared.volumeStep) { newVol in
+                CaryAudioController.shared.increaseVolume(step: SettingsModel.shared.volumeStep) { [weak self] newVol in
                     DispatchQueue.main.async {
-                        self.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                        let pct = newVol >= 0 ? newVol : CaryAudioController.shared.currentVolumePercentage
+                        self?.viewModel.targetAudioVolume = pct
+                        self?.brightnessHud.show(value: pct, screenIndex: displayId, type: .volume)
                     }
                 }
             }
@@ -438,11 +557,63 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         mediaKeyInterceptor.onVolumeMute = { [weak self] in
             guard let self = self else { return }
-            let displayId = ScreenLocator.currentDisplayIndex()
+            let screenInfo = ScreenLocator.currentScreenInfo()
+            let displayId = screenInfo.index
+            let target = SettingsModel.shared.volumeControlTarget
+            self.log.info("静音键拦截 -> 目标控制设定: \(target), 屏幕: \(screenInfo.localizedName) (isBuiltin: \(screenInfo.isBuiltin))")
+            
+            if screenInfo.isBuiltin {
+                if target == 3 {
+                    CaryAudioController.shared.toggleMute { [weak self] newVol in
+                        DispatchQueue.main.async {
+                            let pct = newVol >= 0 ? newVol : CaryAudioController.shared.currentVolumePercentage
+                            self?.viewModel.targetAudioVolume = pct
+                            self?.brightnessHud.show(value: pct, screenIndex: displayId, type: .volume)
+                        }
+                    }
+                } else {
+                    self.systemHardwareController.toggleMute { [weak self] newVol in
+                        DispatchQueue.main.async {
+                            self?.viewModel.targetAudioVolume = newVol
+                            self?.viewModel.refreshDisplays()
+                            self?.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                        }
+                    }
+                }
+                return
+            }
 
-            self.systemHardwareController.toggleMute { newVol in
+            if target == 0 {
+                let newVol = self.volumeController.toggleMute(displayId: displayId)
                 DispatchQueue.main.async {
+                    self.viewModel.targetAudioVolume = newVol
+                    self.viewModel.refreshDisplays()
                     self.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                }
+            } else if target == 1 {
+                self.systemHardwareController.toggleMute { [weak self] newVol in
+                    DispatchQueue.main.async {
+                        self?.viewModel.targetAudioVolume = newVol
+                        self?.viewModel.refreshDisplays()
+                        self?.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                    }
+                }
+            } else if target == 2 {
+                let newVol = self.volumeController.toggleMute(displayId: displayId)
+                self.systemHardwareController.toggleMute { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.viewModel.targetAudioVolume = newVol
+                        self?.viewModel.refreshDisplays()
+                        self?.brightnessHud.show(value: newVol, screenIndex: displayId, type: .volume)
+                    }
+                }
+            } else if target == 3 {
+                CaryAudioController.shared.toggleMute { [weak self] newVol in
+                    DispatchQueue.main.async {
+                        let pct = newVol >= 0 ? newVol : CaryAudioController.shared.currentVolumePercentage
+                        self?.viewModel.targetAudioVolume = pct
+                        self?.brightnessHud.show(value: pct, screenIndex: displayId, type: .volume)
+                    }
                 }
             }
         }
@@ -520,6 +691,24 @@ class SystemHardwareController {
             return output volume of (get volume settings)
         end if
         """
+        runAppleScript(script) { result in
+            completion(result ?? 50)
+        }
+    }
+
+    func setVolume(_ volume: Int, completion: ((Int) -> Void)? = nil) {
+        let clamped = max(0, min(100, volume))
+        let script = """
+        set volume output volume \(clamped)
+        return \(clamped)
+        """
+        runAppleScript(script) { result in
+            completion?(result ?? clamped)
+        }
+    }
+
+    func getVolume(completion: @escaping (Int) -> Void) {
+        let script = "return output volume of (get volume settings)"
         runAppleScript(script) { result in
             completion(result ?? 50)
         }

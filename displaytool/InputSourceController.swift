@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import Cocoa
 
 class InputSourceController {
 
@@ -57,6 +58,11 @@ class InputSourceController {
     ///
     /// - Parameter displayId: 显示器索引（1-based）
     func switchInput(displayId: Int) {
+        if ScreenLocator.isBuiltinDisplay(displayIndex: displayId) {
+            log.info("显示器 \(displayId) 为内置屏幕，不支持 DDC 输入源切换，已跳过。")
+            return
+        }
+
         // 冷却时间检查：防止 1 秒内连续切换
         let now = Date()
         if let lastTime = lastSwitchTime[displayId],
@@ -77,6 +83,41 @@ class InputSourceController {
         log.info("Switch input: Display \(displayId) → \(targetName) (VCP=\(targetVcpValue))")
 
         executeM1ddcSetInput(displayId: displayId, vcpValue: targetVcpValue)
+    }
+
+    /// 同步切换所有外接显示器的输入源
+    ///
+    /// - Parameter baseDisplayId: 基准显示器索引（若为内置屏幕则自动选取首个外接显示器作为基准）
+    func switchInputAll(baseDisplayId: Int) {
+        let screens = NSScreen.screens
+        let externalIds = (1...max(1, screens.count)).filter { !ScreenLocator.isBuiltinDisplay(displayIndex: $0) }
+        guard !externalIds.isEmpty else {
+            log.info("未检测到支持 DDC 输入源切换的外接显示器。")
+            return
+        }
+
+        let referenceId = externalIds.contains(baseDisplayId) ? baseDisplayId : externalIds[0]
+
+        // 冷却时间检查
+        let now = Date()
+        if let lastTime = lastSwitchTime[referenceId],
+           now.timeIntervalSince(lastTime) < cooldownInterval {
+            log.info("Input switch cooldown active（\(cooldownInterval)s 内不可重复切换），忽略本次同步切换请求。")
+            return
+        }
+
+        let currentIndex = currentInputIndex[referenceId] ?? 0
+        let nextIndex = (currentIndex + 1) % inputSources.count
+        let targetVcpValue = inputSources[nextIndex]
+        let targetName = inputSourceNames[targetVcpValue] ?? "Unknown(\(targetVcpValue))"
+
+        log.info("Sync switch input: 全部外接显示器 \(externalIds) → \(targetName) (VCP=\(targetVcpValue))")
+
+        for id in externalIds {
+            lastSwitchTime[id] = now
+            currentInputIndex[id] = nextIndex
+            executeM1ddcSetInput(displayId: id, vcpValue: targetVcpValue)
+        }
     }
 
     // MARK: - m1ddc 底层调用

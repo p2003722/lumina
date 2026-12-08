@@ -135,6 +135,31 @@ class SettingsModel: ObservableObject {
     @Published var brightnessControlTarget: Int {
         didSet { UserDefaults.standard.set(brightnessControlTarget, forKey: "brightnessControlTarget") }
     }
+
+    /// 是否开启多屏/双屏同步亮度调节
+    @Published var syncAllDisplaysBrightness: Bool {
+        didSet { UserDefaults.standard.set(syncAllDisplaysBrightness, forKey: "syncAllDisplaysBrightness") }
+    }
+
+    /// 是否开启自动检测系统音频输出并切换音量控制目标
+    @Published var autoDetectAudioOutput: Bool {
+        didSet {
+            UserDefaults.standard.set(autoDetectAudioOutput, forKey: "autoDetectAudioOutput")
+            if autoDetectAudioOutput {
+                AudioOutputManager.shared.refreshNow()
+            }
+        }
+    }
+
+    /// 绑定 Cary Audio 的音频输出设备名称（留空则自动匹配 Cary / AiOS / SMSL）
+    @Published var caryAudioOutputDeviceName: String {
+        didSet {
+            UserDefaults.standard.set(caryAudioOutputDeviceName, forKey: "caryAudioOutputDeviceName")
+            if autoDetectAudioOutput {
+                AudioOutputManager.shared.refreshNow()
+            }
+        }
+    }
     
     @Published var volumeControlTarget: Int {
         didSet { 
@@ -269,11 +294,45 @@ class SettingsModel: ObservableObject {
         didSet { UserDefaults.standard.set(inputSwitchCooldown, forKey: "inputSwitchCooldown") }
     }
 
+    /// 自动探测系统中可用的 m1ddc 命令行工具路径
+    static func autoDetectM1ddcPath() -> String {
+        let candidates = [
+            "/opt/homebrew/bin/m1ddc",
+            "\(NSHomeDirectory())/.homebrew/bin/m1ddc",
+            "/usr/local/bin/m1ddc",
+            "/usr/bin/m1ddc"
+        ]
+        for path in candidates {
+            if FileManager.default.isExecutableFile(atPath: path) {
+                return path
+            }
+        }
+
+        // 尝试通过 which 命令查找
+        let pipe = Pipe()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/which")
+        process.arguments = ["m1ddc"]
+        process.standardOutput = pipe
+        if let _ = try? process.run() {
+            process.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            if let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty, FileManager.default.isExecutableFile(atPath: output) {
+                return output
+            }
+        }
+        return "/opt/homebrew/bin/m1ddc"
+    }
+
     private init() {
         let defaults = UserDefaults.standard
 
-        // 工具路径
-        self.m1ddcPath = defaults.string(forKey: "m1ddcPath") ?? "/opt/homebrew/bin/m1ddc"
+        // 工具路径：优先使用有效配置，若不存在则自动探测系统中可用路径
+        if let savedPath = defaults.string(forKey: "m1ddcPath"), FileManager.default.isExecutableFile(atPath: savedPath) {
+            self.m1ddcPath = savedPath
+        } else {
+            self.m1ddcPath = SettingsModel.autoDetectM1ddcPath()
+        }
 
         // 设置范围与步长
         self.brightnessStep = defaults.integer(forKey: "brightnessStep") == 0 ? 5 : defaults.integer(forKey: "brightnessStep")
@@ -302,6 +361,9 @@ class SettingsModel: ObservableObject {
         
         // 控制目标
         self.brightnessControlTarget = defaults.integer(forKey: "brightnessControlTarget")
+        self.syncAllDisplaysBrightness = defaults.bool(forKey: "syncAllDisplaysBrightness")
+        self.autoDetectAudioOutput = defaults.object(forKey: "autoDetectAudioOutput") == nil ? true : defaults.bool(forKey: "autoDetectAudioOutput")
+        self.caryAudioOutputDeviceName = defaults.string(forKey: "caryAudioOutputDeviceName") ?? ""
         self.volumeControlTarget = defaults.integer(forKey: "volumeControlTarget")
         self.caryAudioIP = defaults.string(forKey: "caryAudioIP") ?? ""
         self.caryVolumeMin = defaults.object(forKey: "caryVolumeMin") == nil ? 0 : defaults.integer(forKey: "caryVolumeMin")
@@ -360,9 +422,9 @@ class SettingsModel: ObservableObject {
 
     /// 重置所有设置为默认值
     func resetToDefaults() {
-        m1ddcPath = "/opt/homebrew/bin/m1ddc"
+        m1ddcPath = SettingsModel.autoDetectM1ddcPath()
         brightnessStep = 5
-        volumeStep = 6
+        volumeStep = 5
         brightnessMin = 0
         brightnessMax = 100
         inputSourceA = 27
@@ -378,6 +440,9 @@ class SettingsModel: ObservableObject {
         interceptVolume = true
         
         brightnessControlTarget = 0
+        syncAllDisplaysBrightness = false
+        autoDetectAudioOutput = true
+        caryAudioOutputDeviceName = ""
         volumeControlTarget = 0
         
         keyBrightnessUp = 2
@@ -488,11 +553,23 @@ enum HudPosition: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Bundle 版本号扩展
+
+extension Bundle {
+    /// 返回 `version+build` 格式的完整版本号（例如 "1.1.0+2"）
+    var fullVersionString: String {
+        let version = infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let build = infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "\(version)+\(build)"
+    }
+}
+
 // MARK: - SwiftUI 设置视图
 
 struct SettingsView: View {
 
     @ObservedObject var model: SettingsModel
+    @ObservedObject private var audioManager = AudioOutputManager.shared
 
     @State private var selectedTab: SettingsTab = .general
     @State private var showResetConfirm = false
@@ -587,6 +664,7 @@ struct SettingsView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .focusable(false)
     }
 
     // MARK: - 通用设置
@@ -615,10 +693,35 @@ struct SettingsView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12, design: .monospaced))
 
+                            Button("自动检测") {
+                                model.m1ddcPath = SettingsModel.autoDetectM1ddcPath()
+                            }
+                            .controlSize(.small)
+
                             Button("浏览...") {
                                 selectFile()
                             }
                             .controlSize(.small)
+                        }
+
+                        if FileManager.default.isExecutableFile(atPath: model.m1ddcPath) {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                                Text("已检测到有效 m1ddc 工具")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.green)
+                            }
+                        } else {
+                            HStack(spacing: 4) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.orange)
+                                    .font(.system(size: 11))
+                                Text("未在指定路径找到可执行文件，请确保已安装 (brew install m1ddc)")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.orange)
+                            }
                         }
 
                         HStack(spacing: 6) {
@@ -759,6 +862,14 @@ struct SettingsView: View {
                                 .foregroundColor(.secondary)
                                 .frame(width: 36, alignment: .trailing)
                         }
+
+                        Divider().background(Color.white.opacity(0.06))
+
+                        settingsToggle(
+                            label: "双屏同步调节（亮度与信号源）",
+                            isOn: $model.syncAllDisplaysBrightness,
+                            description: "开启后，调节亮度或切换信号源时将同步应用到所有已连接显示器"
+                        )
                     }
                 }
 
@@ -817,6 +928,13 @@ struct SettingsView: View {
                             description: "开启拦截以阻止原生音量事件，交由工具箱接管处理"
                         )
                         if model.interceptVolume {
+                            settingsToggle(
+                                label: "自动检测音频输出并切换",
+                                isOn: $model.autoDetectAudioOutput,
+                                description: "随 macOS 默认音频输出设备自动切换控制目标（Cary / 显示器 / 系统）"
+                            )
+                            .padding(.leading, 24)
+
                             HStack {
                                 Text("控制目标:")
                                     .font(.system(size: 11))
@@ -832,8 +950,24 @@ struct SettingsView: View {
                             }
                             .padding(.leading, 24)
                             
-                            if model.volumeControlTarget == 3 {
+                            if model.volumeControlTarget == 3 || model.autoDetectAudioOutput {
                                 VStack(alignment: .leading, spacing: 6) {
+                                    if model.autoDetectAudioOutput {
+                                        HStack {
+                                            Text("Cary 关联输出:")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(.secondary)
+                                            Picker("", selection: $model.caryAudioOutputDeviceName) {
+                                                Text("自动识别 (SMSL / Cary / AiOS)").tag("")
+                                                ForEach(audioManager.outputDevices) { dev in
+                                                    Text(dev.name).tag(dev.name)
+                                                }
+                                            }
+                                            .pickerStyle(.menu)
+                                            .frame(width: 195)
+                                        }
+                                    }
+
                                     HStack {
                                         Text("设备 IPv4:")
                                             .font(.system(size: 11))
@@ -859,6 +993,7 @@ struct SettingsView: View {
                                             }
                                         }
                                         .controlSize(.mini)
+                                        .focusable(false)
 
                                         if let status = testConnStatus {
                                             Text(status)
@@ -975,6 +1110,13 @@ struct SettingsView: View {
                                     .pickerStyle(.menu)
                                     .frame(width: 160)
                                 }
+                                .padding(.leading, 24)
+
+                                settingsToggle(
+                                    label: "双屏同步调节（亮度与信号源）",
+                                    isOn: $model.syncAllDisplaysBrightness,
+                                    description: "开启后，调节亮度或切换信号源时同步应用到所有已连接的显示器"
+                                )
                                 .padding(.leading, 24)
                             }
                         }
@@ -1275,8 +1417,8 @@ struct SettingsView: View {
                 Text("Lumina")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
 
-                Text("Version 1.0.0")
-                    .font(.system(size: 12))
+                Text("Version \(Bundle.main.fullVersionString)")
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundColor(.secondary)
             }
 
@@ -1442,26 +1584,68 @@ struct SettingsView: View {
         }
     }
 
+    private static let presetInputSources: [(code: Int, name: String)] = [
+        (27, "USB-C"),
+        (15, "DisplayPort"),
+        (16, "DisplayPort-2"),
+        (17, "HDMI-1"),
+        (18, "HDMI-2"),
+    ]
+
     private func inputSourceRow(label: String, name: Binding<String>, vcpCode: Binding<Int>) -> some View {
-        HStack(spacing: 12) {
+        let presetCodes = Set(Self.presetInputSources.map { $0.code })
+        let isCustom = !presetCodes.contains(vcpCode.wrappedValue)
+
+        return HStack(spacing: 12) {
             Text(label)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.secondary)
                 .frame(width: 70, alignment: .leading)
 
-            TextField("名称", text: name)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 100)
-                .font(.system(size: 12))
+            Picker("", selection: Binding<Int>(
+                get: {
+                    isCustom ? -1 : vcpCode.wrappedValue
+                },
+                set: { newCode in
+                    if newCode == -1 {
+                        // 切换到自定义模式，若当前是预设值则先保留一个非预设值或引导输入
+                        if presetCodes.contains(vcpCode.wrappedValue) {
+                            vcpCode.wrappedValue = 0
+                            name.wrappedValue = "自定义"
+                        }
+                    } else if let matched = Self.presetInputSources.first(where: { $0.code == newCode }) {
+                        vcpCode.wrappedValue = matched.code
+                        name.wrappedValue = matched.name
+                    }
+                }
+            )) {
+                ForEach(Self.presetInputSources, id: \.code) { item in
+                    Text("\(item.name) (VCP \(item.code))").tag(item.code)
+                }
+                Divider()
+                Text("自定义...").tag(-1)
+            }
+            .pickerStyle(.menu)
+            .frame(width: 185)
+            .focusable(false)
 
-            Text("VCP:")
-                .font(.system(size: 11))
-                .foregroundColor(.secondary)
+            if isCustom {
+                TextField("名称", text: name)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 90)
+                    .font(.system(size: 12))
 
-            TextField("", value: vcpCode, format: .number)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 50)
-                .font(.system(size: 12, design: .monospaced))
+                Text("VCP:")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+
+                TextField("", value: vcpCode, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 50)
+                    .font(.system(size: 12, design: .monospaced))
+            }
+
+            Spacer()
         }
     }
 
